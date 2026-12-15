@@ -10,6 +10,7 @@ let package = Package(
     targets: [
         .target(
             name: "DuskCore",
+            resources: [.copy("Context/o200k_base.tiktoken")],
             swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]
         ),
         .testTarget(name: "DuskCoreTests", dependencies: ["DuskCore"]),
