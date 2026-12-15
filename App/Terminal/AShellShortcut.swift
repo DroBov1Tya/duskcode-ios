@@ -1,28 +1,226 @@
-// Owner: Shell agent. The external environment: a-Shell through a user-installed Shortcut.
-// shortcuts://x-callback-url/run-shortcut?name=…&input=text&text=…
-//   &x-success=duskcode://shell/ok&x-error=duskcode://shell/err
-// The Shortcut runs a-Shell "Execute Command" and returns JSON {output,status}; the
-// callback arrives through `handle(_:)`. Fallback without the Shortcut: open `ashell:`.
+// The external environment (the Termux analogue): a-Shell through a user-installed
+// Shortcut. Settings explains the setup (`termux_setup`).
+//
+// a-Shell cannot see the app's container on its own, so the user bookmarks
+// Documents/workspace in a-Shell (`pickFolder`, then `bookmark duskcode`). Projects are
+// folders inside it, the same ones the built-in shell uses. For every command Duskcode
+// writes a script to workspace/.duskcode/<id>.sh and runs the Shortcut with
+//
+//   shortcuts://x-callback-url/run-shortcut?name=<name>&input=text&text=<lines>
+//     &x-success=duskcode://shell/ok&x-error=duskcode://shell/err&x-cancel=duskcode://shell/cancel
+//
+// where <lines> make a-Shell enter the bookmark, run the script with sh (dash) and come
+// back to Duskcode. The script enters the project, runs the command with stdout and stderr
+// in <id>.out and writes the exit status to <id>.status last; Duskcode polls for that file.
+// A Shortcut may instead return JSON {"output": String, "status": Int} as its result,
+// which arrives in the x-success callback and is used directly.
 import Foundation
+import UIKit
 
-final class AShellShortcut: Shell {
+final class AShellShortcut: Shell, @unchecked Sendable {
     let environment = ShellEnvironment.aShell
 
-    /// Name of the Shortcut the user installs (Settings explains the setup).
+    /// Default name of the Shortcut the user installs.
     static let shortcutName = "Duskcode a-Shell"
+    /// Name of the a-Shell bookmark of Documents/workspace.
+    static let bookmark = "duskcode"
+    private static let nameKey = "ashell_shortcut"
 
-    func available() async -> Bool { false } // TODO(Shell): canOpenURL("shortcuts:") and "ashell:".
-
-    func run(_ request: ShellRequest) async throws -> ShellOutput {
-        throw ShellFailure.notImplemented // TODO(Shell)
+    /// The Shortcut to run; Settings may change it.
+    static var configuredName: String {
+        get {
+            let saved = UserDefaults.standard.string(forKey: nameKey)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return saved?.isEmpty == false ? saved! : shortcutName
+        }
+        set { UserDefaults.standard.set(newValue, forKey: nameKey) }
     }
 
-    func cancel() async {}
+    /// Where scripts and their results live, inside the bookmarked workspace.
+    static var exchange: URL {
+        IOSSystemShell.workspace.appending(path: ".duskcode", directoryHint: .isDirectory)
+    }
+
+    private let lock = NSLock()
+    private var stopped = false
+
+    func available() async -> Bool {
+        await MainActor.run {
+            guard let shortcuts = URL(string: "shortcuts://"), let shell = URL(string: "ashell:") else { return false }
+            return UIApplication.shared.canOpenURL(shortcuts) && UIApplication.shared.canOpenURL(shell)
+        }
+    }
+
+    func run(_ request: ShellRequest) async throws -> ShellOutput {
+        try Task.checkCancellation()
+        let start = DispatchTime.now()
+        let id = UUID().uuidString.lowercased()
+        let name = Self.configuredName
+        let folder = Self.exchange
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let script = folder.appending(path: "\(id).sh")
+        let out = folder.appending(path: "\(id).out")
+        let status = folder.appending(path: "\(id).status")
+        defer {
+            for file in [script, out, status, folder.appending(path: "\(id).part")] {
+                try? FileManager.default.removeItem(at: file)
+            }
+        }
+        try Self.script(request.command, id: id).write(to: script, atomically: true, encoding: .utf8)
+        let lines = "jump \(Self.bookmark)\nsh .duskcode/\(id).sh\nopen duskcode://shell/done"
+        guard let url = Self.url(name: name, text: lines) else { throw ShellFailure(message: uiString("install_termux")) }
+
+        lock.withLock { stopped = false }
+        let pending = try await Pending.start(url)
+        defer { Task { @MainActor in Pending.finish(pending) } }
+
+        // Leave time for switching between Shortcuts, a-Shell and back.
+        let deadline = Date().addingTimeInterval(TimeInterval(max(1, request.timeout) + 30))
+        let elapsed = { IOSSystemShell.milliseconds(since: start) }
+        while true {
+            if lock.withLock({ stopped }) { throw CancellationError() }
+            if let code = Self.status(status) {
+                return Self.output(Self.read(out, limit: request.outputLimit), code: code, limit: request.outputLimit,
+                                   elapsed: elapsed())
+            }
+            switch await MainActor.run(body: { pending.callback }) {
+            case let .failed(message):
+                return ShellOutput(stdout: "", stderr: "", text: message.isEmpty ? uiString("termux_unavailable") : uiString("termux_unavailable") + "\n" + message, code: nil, elapsed: elapsed())
+            case .cancelled:
+                return ShellOutput(stdout: "", stderr: "", text: uiString("termux_empty"), code: nil, elapsed: elapsed())
+            case let .finished(result?):
+                return Self.output(result.output, code: result.status, limit: request.outputLimit, elapsed: elapsed())
+            case .finished(nil), nil:
+                break
+            }
+            if Date() > deadline {
+                return ShellOutput(stdout: "", stderr: "",
+                                   text: uiString("termux_timeout"),
+                                   code: nil, elapsed: elapsed())
+            }
+            try await Task.sleep(for: .milliseconds(300))
+        }
+    }
+
+    /// Stop waiting. A command already running in a-Shell cannot be stopped from here.
+    func cancel() async {
+        lock.withLock { stopped = true }
+        await MainActor.run { Pending.current?.callback = .cancelled }
+    }
 
     /// Route a `duskcode://shell/…` callback to the waiting command. Returns false for
     /// other URLs. Called from `ChatViewModel.open(_:)`.
     @MainActor static func handle(_ url: URL) -> Bool {
         guard url.scheme == "duskcode", url.host() == "shell" else { return false }
-        return true // TODO(Shell): resume the pending run with the result.
+        guard let pending = Pending.current else { return true }
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let value = { (name: String) in items.first { $0.name == name }?.value }
+        switch url.lastPathComponent {
+        case "ok", "done":
+            let result = value("result").flatMap { ShortcutResult(json: $0) }
+            if case .finished(.some) = pending.callback { break }
+            pending.callback = .finished(result)
+        case "err":
+            pending.callback = .failed(value("errorMessage") ?? value("error") ?? "")
+        case "cancel":
+            pending.callback = .cancelled
+        default:
+            break
+        }
+        return true
+    }
+
+    /// Open a command in a-Shell without waiting for a result (no Shortcut needed).
+    @MainActor static func open(_ command: String) async -> Bool {
+        guard let encoded = command.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+              let url = URL(string: "ashell:" + encoded) else { return false }
+        return await UIApplication.shared.open(url)
+    }
+
+    // MARK: Pieces
+
+    /// The script a-Shell runs from the workspace: enter the project (part of `command`),
+    /// run, record the exit status atomically when the shell exits for any reason.
+    static func script(_ command: String, id: String) -> String {
+        """
+        D="$PWD/.duskcode"
+        trap 'echo $? > "$D/\(id).part"; mv "$D/\(id).part" "$D/\(id).status"' EXIT
+        {
+        \(command)
+        } > "$D/\(id).out" 2>&1 < /dev/null
+
+        """
+    }
+
+    static func url(name: String, text: String) -> URL? {
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
+        func encode(_ value: String) -> String { value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "" }
+        let query = [
+            ("name", name), ("input", "text"), ("text", text),
+            ("x-success", "duskcode://shell/ok"), ("x-error", "duskcode://shell/err"),
+            ("x-cancel", "duskcode://shell/cancel"),
+        ].map { "\($0.0)=\(encode($0.1))" }.joined(separator: "&")
+        return URL(string: "shortcuts://x-callback-url/run-shortcut?" + query)
+    }
+
+    private static func status(_ file: URL) -> Int32? {
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else { return nil }
+        return Int32(text.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    private static func read(_ file: URL, limit: Int) -> String {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return "" }
+        defer { try? handle.close() }
+        // Characters are at most 4 bytes; one more to know that something was cut.
+        let data = (try? handle.read(upToCount: limit * 4 + 1)) ?? Data()
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// As Termux on Android: output beyond the limit is cut and marked.
+    private static func output(_ text: String, code: Int32, limit: Int, elapsed: Int64) -> ShellOutput {
+        let shown = text.count <= limit ? text : String(text.prefix(limit)) + uiString("truncated")
+        return ShellOutput(stdout: shown, stderr: "", text: shown, code: code, elapsed: elapsed)
+    }
+
+    /// What a Shortcut may return instead of the files.
+    struct ShortcutResult: Equatable, Sendable {
+        var output: String
+        var status: Int32
+
+        init?(json: String) {
+            guard let data = json.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let code = (object["status"] as? NSNumber)?.int32Value ?? (object["status"] as? String).flatMap({ Int32($0) })
+            else { return nil }
+            output = object["output"] as? String ?? ""
+            status = code
+        }
+    }
+
+    enum Callback: Equatable, Sendable {
+        /// x-success, with the Shortcut's JSON result if it returned one.
+        case finished(ShortcutResult?)
+        case failed(String)
+        case cancelled
+    }
+
+    /// The one request in flight.
+    @MainActor final class Pending {
+        static var current: Pending?
+        var callback: Callback?
+
+        static func start(_ url: URL) async throws -> Pending {
+            guard current == nil else { throw ShellFailure(message: uiString("ashell_busy")) }
+            let pending = Pending()
+            current = pending
+            guard await UIApplication.shared.open(url) else {
+                current = nil
+                throw ShellFailure(message: uiString("install_termux"))
+            }
+            return pending
+        }
+
+        static func finish(_ pending: Pending) {
+            if current === pending { current = nil }
+        }
     }
 }
