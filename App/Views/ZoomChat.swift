@@ -5,10 +5,79 @@ import SwiftUI
 struct ZoomChat<Content: View>: View {
     let saved: Int
     let save: (Int) -> Void
-    @ViewBuilder let content: () -> Content
+    let content: () -> Content
+
+    @State private var percent: Double
+    /// Percent when the running pinch began; nil between pinches.
+    @State private var base: Double?
+    @State private var label = false
+    @State private var hide: Task<Void, Never>?
+    @GestureState private var active = false
+
+    init(saved: Int, save: @escaping (Int) -> Void, @ViewBuilder content: @escaping () -> Content) {
+        self.saved = saved
+        self.save = save
+        self.content = content
+        _percent = State(initialValue: Double(saved))
+    }
 
     var body: some View {
-        content() // TODO(UI main)
+        content()
+            .environment(\.zoom, CGFloat(percent / 100))
+            .environment(\.pinching, base != nil)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .simultaneousGesture(pinch)
+            .overlay(alignment: .top) {
+                if label {
+                    Text("\(Int(percent.rounded()))%")
+                        .font(Dusk.text(15))
+                        .monospacedDigit()
+                        .foregroundStyle(Dusk.amber)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(Dusk.raised, in: Capsule())
+                        .shadow(color: .black.opacity(0.35), radius: 6, y: 2)
+                        .padding(.top, 12)
+                        .transition(.opacity)
+                        .accessibilityIdentifier("zoom")
+                }
+            }
+            .animation(.easeOut(duration: 0.15), value: label)
+            .onChange(of: saved) { _, value in
+                if base == nil { percent = Double(value) }
+            }
+            // Also runs when the system cancels the gesture, where `onEnded` is skipped.
+            .onChange(of: active) { _, pinching in
+                if !pinching { commit() }
+            }
+            .accessibilityIdentifier("zoomArea")
+    }
+
+    private var pinch: some Gesture {
+        MagnifyGesture(minimumScaleDelta: 0.02)
+            .updating($active) { _, state, _ in state = true }
+            .onChanged { value in
+                if base == nil {
+                    base = percent
+                    hide?.cancel()
+                    label = true
+                }
+                let next = (base ?? percent) * Double(value.magnification)
+                if next.isFinite { percent = min(200, max(65, next)) }
+            }
+    }
+
+    private func commit() {
+        guard base != nil else { return }
+        base = nil
+        percent = percent.rounded()
+        save(Int(percent))
+        hide?.cancel()
+        hide = Task {
+            try? await Task.sleep(for: .milliseconds(800))
+            if !Task.isCancelled { label = false }
+        }
     }
 }
 
