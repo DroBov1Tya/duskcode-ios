@@ -34,6 +34,11 @@ enum Dusk {
         .system(size: size, design: .serif).italic()
     }
 
+    /// Extra space between lines so that text of `size` gets the Android `lineHeight`.
+    static func lineGap(_ size: CGFloat, _ lineHeight: CGFloat) -> CGFloat {
+        max(0, lineHeight - size * 1.19)
+    }
+
     /// Width of the drawer and of the iPad sidebar.
     static let drawerWidth: CGFloat = 324
     /// Widest chat column.
@@ -56,6 +61,33 @@ extension View {
             .background(Dusk.sky.ignoresSafeArea())
             .preferredColorScheme(.dark)
     }
+}
+
+extension View {
+    /// Pointer highlight on iPad for a control that draws itself.
+    func duskHover() -> some View {
+        #if os(iOS)
+        hoverEffect(.highlight)
+        #else
+        self
+        #endif
+    }
+
+    /// The screens draw their own header, so the system navigation bar stays hidden.
+    func hideNavigationBar() -> some View {
+        #if os(iOS)
+        toolbar(.hidden, for: .navigationBar)
+        #else
+        self
+        #endif
+    }
+}
+
+/// Put away the software keyboard (Kotlin: `focus.clearFocus()`).
+@MainActor func hideKeyboard() {
+    #if canImport(UIKit)
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    #endif
 }
 
 /// A Phosphor icon from Assets.xcassets by its Android drawable name ("arrow_up", "gear_six").
@@ -102,6 +134,7 @@ struct ActionButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .duskHover()
         .accessibilityLabel(label)
     }
 }
