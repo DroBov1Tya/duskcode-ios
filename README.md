@@ -1,1 +1,49 @@
-# duskcode-ios
+# Duskcode для iOS и iPadOS
+
+Нативный клиент на Swift и SwiftUI: порт [Duskcode для Android](https://github.com/DroBov1Tya/duskcode-android) 0.8.0 с теми же экранами, функциями и палитрой Dusk Dark. Ядро, которое на Android написано на Rust, здесь переписано на Swift. Ответы поступают только от подключённой модели (любой сервер, совместимый с OpenAI Chat Completions, по HTTPS). Ключ хранится в Keychain.
+
+Проект в разработке: сейчас в репозитории каркас, контракты и заглушки подсистем.
+
+## Сборка
+
+Нужны Xcode 16 или новее и [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+
+```sh
+xcodegen generate        # создаёт DuskCode.xcodeproj и App/Info.plist из project.yml
+open DuskCode.xcodeproj  # схема DuskCode, iPhone или iPad, iOS 17+
+```
+
+Файл проекта и `App/Info.plist` не хранятся в git: настройки сборки и ключи Info.plist меняются в `project.yml`. При первой сборке Xcode скачивает фреймворки ios_system.
+
+Ядро собирается и тестируется без Xcode, на macOS:
+
+```sh
+cd Packages/DuskCore
+swift build && swift test
+```
+
+## Структура
+
+- `project.yml` — описание проекта для XcodeGen: iOS 17, iPhone и iPad, идентификатор `dev.duskcode.ios`, схема URL `duskcode`.
+- `Packages/DuskCore` — вся логика без UIKit, по папке на подсистему:
+  - `Contract` — типы состояния и запросов (`Snapshot`, `Request`, `Settings`…) и протоколы подсистем;
+  - `Engine` — диспетчер и конечный автомат запроса, единственная точка входа для интерфейса;
+  - `Store` — чаты, проекты и настройки в SQLite, формат файла тот же, что на Android;
+  - `Provider` — Chat Completions поверх URLSession: SSE, вызовы инструмента, `/models`;
+  - `Context` — токенизатор o200k_base, оценка контекста и окна моделей;
+  - `Markdown`, `Changes`, `TextStats` — разбор ответов, построчный diff, счётчик символов.
+- `Packages/IOSSystem` — готовые фреймворки [ios_system](https://github.com/holzschu/ios_system) 3.0.6 для встроенной оболочки.
+- `App` — приложение: `ChatViewModel`, тема, экраны в `Views`, терминал в `Terminal`, ключ провайдера в `Credentials`, фоновая работа в `Background`, значки, строки (en, ru) и `commandDictionary.plist` в `Resources`.
+
+Интерфейс получает состояние из `Engine.execute(_:)`, а ход ответа — из потока `Engine.updates()`, без опроса.
+
+## Среды терминала
+
+- **iOS** — встроенная оболочка ios_system внутри приложения. Домашняя папка и проекты лежат в `Documents/workspace` и видны в приложении «Файлы».
+- **a-Shell** — внешняя среда, аналог Termux на Android. Команды передаются через установленную пользователем быструю команду (Shortcuts), которая выполняет их в [a-Shell](https://holzschu.github.io/a-Shell_iOS/) и возвращает вывод и код завершения. Настройка описана в «Настройки → Терминал и инструменты».
+
+Среда выбирается в настройках и для каждого проекта отдельно. В обеих средах каждая команда запускается в новой оболочке.
+
+## Лицензии
+
+Код — MIT, см. `LICENSE`. Значки — [Phosphor Icons](https://phosphoricons.com), MIT, см. `LICENSE-PHOSPHOR`. ios_system и `commandDictionary.plist` — BSD.
