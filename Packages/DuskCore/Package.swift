@@ -7,9 +7,13 @@ let package = Package(
     products: [
         .library(name: "DuskCore", targets: ["DuskCore"]),
     ],
+    dependencies: [
+        .package(url: "https://github.com/swiftlang/swift-markdown.git", from: "0.5.0"),
+    ],
     targets: [
         .target(
             name: "DuskCore",
+            dependencies: [.product(name: "Markdown", package: "swift-markdown")],
             swiftSettings: [.enableExperimentalFeature("StrictConcurrency")]
         ),
         .testTarget(name: "DuskCoreTests", dependencies: ["DuskCore"]),
