@@ -9,7 +9,59 @@ struct ContextSummary: View {
     let policy: Policy
     let update: (Policy) -> Void
 
+    @State private var confirm = false
+    @State private var requesting = false
+    @State private var summary: String?
+
     var body: some View {
-        Placeholder("ContextSummary")
+        if s.remote, s.messages.filter({ $0.role == "user" }).count > 3 {
+            VStack(alignment: .leading, spacing: 0) {
+                if requesting {
+                    ProgressView().progressViewStyle(.linear).tint(Dusk.amber).padding(.horizontal, 6)
+                    Hint(uiString("summarizing"))
+                } else {
+                    Button { confirm = true } label: {
+                        Text(uiString("summarize")).font(Dusk.text(14, .medium)).frame(minHeight: 28)
+                    }
+                    .buttonStyle(.bordered)
+                    .buttonBorderShape(.capsule)
+                    .tint(Dusk.amber)
+                    .disabled(s.generating != nil)
+                    .padding(.vertical, 6)
+                }
+                if let preview = summary {
+                    SheetField(label: uiString("summary_preview"),
+                               value: Binding(get: { preview }, set: { summary = String($0.prefix(12000)) }), multiline: true)
+                    let combined = [policy.note, preview].filter { !$0.isBlank }.joined(separator: "\n\n")
+                    if combined.count > 12000 { Hint(uiString("notes_long")) }
+                    SheetLink(uiString("use_summary")) {
+                        var next = policy
+                        next.turns = 3
+                        next.note = combined
+                        update(next)
+                        summary = nil
+                    }
+                    .disabled(preview.isBlank || combined.count > 12000)
+                    SheetLink(uiString("cancel")) { summary = nil }
+                }
+            }
+            .task(id: requesting) {
+                guard requesting else { return }
+                do {
+                    summary = String(try await vm.summarize(s).prefix(12000))
+                } catch is CancellationError {
+                } catch {
+                    let message = (error as? DuskError)?.code ?? error.localizedDescription
+                    vm.error = message.isEmpty ? uiString("request_failed") : message
+                }
+                requesting = false
+            }
+            .alert(uiString("summarize"), isPresented: $confirm) {
+                Button(uiString("cancel"), role: .cancel) {}
+                Button(uiString("send")) { requesting = true }
+            } message: {
+                Text(uiString("summary_consent", s.settings.endpoint))
+            }
+        }
     }
 }
