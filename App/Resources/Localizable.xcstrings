@@ -211,13 +211,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android ended the background session. Check the last action before continuing."
+            "value" : "iOS ended the background time. Check the last action before continuing."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android завершил фоновую сессию. Перед продолжением проверьте последнее действие."
+            "value" : "iOS завершил фоновую работу. Перед продолжением проверьте последнее действие."
           }
         }
       }
@@ -228,13 +228,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android blocked background execution. Keep Duskcode open until the task finishes."
+            "value" : "iOS did not allow background work. Keep Duskcode open until the task finishes."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android запретил фоновую работу. Оставьте Duskcode открытым до завершения задачи."
+            "value" : "iOS не разрешил фоновую работу. Оставьте Duskcode открытым до завершения задачи."
           }
         }
       }
@@ -422,6 +422,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Внешний вид"
+          }
+        }
+      }
+    },
+    "ashell_busy" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "a-Shell is already running a command"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "a-Shell уже выполняет команду"
           }
         }
       }
@@ -2540,13 +2557,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Allow Termux commands in Duskcode settings"
+            "value" : "In a-Shell run pickFolder, choose On My iPhone › Duskcode › workspace, then run bookmark duskcode"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Разрешите запуск в Termux в настройках Duskcode"
+            "value" : "В a-Shell выполните pickFolder, выберите На iPhone › Duskcode › workspace, затем выполните bookmark duskcode"
           }
         }
       }
@@ -2591,13 +2608,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Install and open Termux"
+            "value" : "Install a-Shell and create the shortcut described in Settings"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Установите и откройте Termux"
+            "value" : "Установите a-Shell и создайте быструю команду, описанную в настройках"
           }
         }
       }
@@ -4563,13 +4580,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No data from Termux"
+            "value" : "The shortcut was cancelled or returned no result"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Нет данных от Termux"
+            "value" : "Быстрая команда отменена или не вернула результат"
           }
         }
       }
@@ -4580,13 +4597,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "a-Shell · Home directory"
+            "value" : "a-Shell · Documents/workspace"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "a-Shell · домашний каталог"
+            "value" : "a-Shell · Documents/workspace"
           }
         }
       }
@@ -4614,13 +4631,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "a-Shell commands run through the Shortcuts app. Create a shortcut named “%1$@”: add the a-Shell action “Execute Command” with the Shortcut Input as its command, then return the result as JSON with the keys output and status. Each command briefly opens Shortcuts and comes back to Duskcode. Any app that can run this shortcut can run commands in a-Shell."
+            "value" : "a-Shell commands run through the Shortcuts app. 1) In a-Shell run pickFolder, choose On My iPhone › Duskcode › workspace, then run bookmark duskcode: projects are folders in workspace, and a-Shell reaches them through this bookmark. 2) Create a shortcut named “%1$@” that receives text, with one action: a-Shell “Execute Command” with the Shortcut Input as its command. Each command opens Shortcuts and a-Shell, runs with sh in the project folder and comes back to Duskcode, which reads the output from workspace/.duskcode. A shortcut may instead return JSON with the keys output and status. A timeout cannot stop a command already running in a-Shell. Any app that can run this shortcut can run commands in a-Shell."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Команды a-Shell выполняются через приложение «Команды». Создайте команду с названием «%1$@»: добавьте действие a-Shell «Execute Command», передайте ему входные данные команды и верните результат в виде JSON с ключами output и status. При каждом запуске ненадолго открываются «Команды», затем вы возвращаетесь в Duskcode. Любое приложение, которое может запустить эту команду, сможет выполнять команды в a-Shell."
+            "value" : "Команды a-Shell выполняются через приложение «Команды». 1) В a-Shell выполните pickFolder, выберите На iPhone › Duskcode › workspace, затем выполните bookmark duskcode: проекты — это папки внутри workspace, и a-Shell находит их по этой закладке. 2) Создайте команду с названием «%1$@», которая принимает текст, с одним действием: a-Shell «Execute Command» с входными данными команды в качестве команды. Каждая команда открывает «Команды» и a-Shell, выполняется через sh в папке проекта и возвращается в Duskcode, который читает вывод из workspace/.duskcode. Вместо этого команда может вернуть JSON с ключами output и status. Тайм-аут не останавливает команду, уже запущенную в a-Shell. Любое приложение, которое может запустить эту команду, сможет выполнять команды в a-Shell."
           }
         }
       }
@@ -4631,13 +4648,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Termux did not respond. Check RUN_COMMAND and allow-external-apps."
+            "value" : "a-Shell did not return a result. Check the shortcut and the a-Shell bookmark duskcode."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Termux не ответил. Проверьте разрешение RUN_COMMAND и allow-external-apps."
+            "value" : "a-Shell не вернул результат. Проверьте быструю команду и закладку duskcode в a-Shell."
           }
         }
       }
@@ -4648,13 +4665,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Termux service unavailable"
+            "value" : "The a-Shell shortcut failed"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сервис Termux недоступен"
+            "value" : "Быстрая команда a-Shell завершилась с ошибкой"
           }
         }
       }
