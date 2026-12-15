@@ -1,26 +1,294 @@
-// Owner: Shell agent. The built-in environment: ios_system in-process (`import IOSSystem`).
-// One serial queue, cwd set before every command, stdin /dev/null, stdout/stderr through
-// pipes read off-thread, exit code from ios_system()/ios_getCommandStatus(), timeout and
-// stop through ios_kill(), `sideLoading = false`. See "Shell" in the port spec.
+// The built-in environment: ios_system in-process (`import IOSSystem`).
+// One serial queue, cwd set before every command (it is process-global), stdin /dev/null,
+// stdout/stderr through pipes drained on other threads, exit code from ios_system() or
+// ios_getCommandStatus(), timeout and stop through ios_kill(), `sideLoading = false`.
+// ios_system has no shell, so the list operators and a few builtins come from
+// `ShellScript`; see there.
 import Foundation
+import IOSSystem
 
-final class IOSSystemShell: Shell {
+final class IOSSystemShell: Shell, @unchecked Sendable {
     let environment = ShellEnvironment.ios
 
-    /// Documents/workspace: HOME of the built-in shell and the root of its projects.
+    /// Documents/workspace: HOME of the built-in shell and the root of its projects. It is
+    /// visible in Files, so a-Shell can bookmark the same folder (`AShellShortcut`).
     static var workspace: URL {
         URL.documentsDirectory.appending(path: "workspace", directoryHint: .isDirectory)
     }
 
+    /// ios_system keys its sessions by pointer: one for the lifetime of the process.
+    private nonisolated(unsafe) static let session = UnsafeRawPointer(strdup("duskcode")!)
+
+    private let queue = DispatchQueue(label: "dev.duskcode.ios-system", qos: .userInitiated)
+    private let lock = NSLock()
+    private var current: ShellRun?
+    private var prepared = false
+
     func available() async -> Bool { true }
 
     func run(_ request: ShellRequest) async throws -> ShellOutput {
-        throw ShellFailure.notImplemented // TODO(Shell)
+        try Task.checkCancellation()
+        let run = ShellRun(limit: request.outputLimit)
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<ShellOutput, Error>) in
+                queue.async { [self] in
+                    if run.reason == .cancelled {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    lock.withLock { current = run }
+                    let output = execute(request, run)
+                    lock.withLock { current = nil }
+                    if run.reason == .cancelled {
+                        continuation.resume(throwing: CancellationError())
+                    } else {
+                        continuation.resume(returning: output)
+                    }
+                }
+            }
+        } onCancel: {
+            run.stop(.cancelled)
+        }
     }
 
-    func cancel() async {}
+    func cancel() async {
+        lock.withLock { current }?.stop(.cancelled)
+    }
+
+    // MARK: On the queue
+
+    private func prepare() {
+        guard !prepared else { return }
+        prepared = true
+        // Only the frameworks the app bundles; never load code from Documents.
+        sideLoading = false
+        initializeEnvironment()
+        let home = Self.workspace.path(percentEncoded: false)
+        try? FileManager.default.createDirectory(at: Self.workspace, withIntermediateDirectories: true)
+        setenv("HOME", home, 1)
+        setenv("TMPDIR", FileManager.default.temporaryDirectory.path(percentEncoded: false), 1)
+        setenv("LC_CTYPE", "UTF-8", 1)
+    }
+
+    private func execute(_ request: ShellRequest, _ run: ShellRun) -> ShellOutput {
+        let start = DispatchTime.now()
+        prepare()
+        let home = Self.workspace
+        var cwd = (request.cwd ?? home).standardizedFileURL
+
+        // Pipes, each drained on its own thread so a full 64 KiB pipe never blocks the
+        // command while we wait for it.
+        var outPipe: [Int32] = [-1, -1]
+        var errPipe: [Int32] = [-1, -1]
+        guard pipe(&outPipe) == 0 else { return failure("pipe: \(String(cString: strerror(errno)))", start) }
+        guard pipe(&errPipe) == 0 else {
+            close(outPipe[0]); close(outPipe[1])
+            return failure("pipe: \(String(cString: strerror(errno)))", start)
+        }
+        let readers = DispatchGroup()
+        for (fd, stream) in [(outPipe[0], ShellRun.Stream.stdout), (errPipe[0], ShellRun.Stream.stderr)] {
+            readers.enter()
+            Thread.detachNewThread {
+                var buffer = [UInt8](repeating: 0, count: 16384)
+                while true {
+                    let count = buffer.withUnsafeMutableBytes { read(fd, $0.baseAddress, $0.count) }
+                    if count > 0 {
+                        run.append(Data(buffer[0..<count]), to: stream)
+                    } else if count < 0, errno == EINTR {
+                        continue
+                    } else {
+                        break
+                    }
+                }
+                close(fd)
+                readers.leave()
+            }
+        }
+        guard let stdoutFile = fdopen(outPipe[1], "w"), let stderrFile = fdopen(errPipe[1], "w"),
+              let stdinFile = fopen("/dev/null", "r") else {
+            close(outPipe[1]); close(errPipe[1])
+            readers.wait()
+            return failure("fdopen: \(String(cString: strerror(errno)))", start)
+        }
+        setvbuf(stdoutFile, nil, _IONBF, 0)
+        setvbuf(stderrFile, nil, _IONBF, 0)
+
+        ios_switchSession(Self.session)
+        ios_setContext(Self.session)
+        thread_stdin = nil
+        thread_stdout = nil
+        thread_stderr = nil
+        ios_setStreams(stdinFile, stdoutFile, stderrFile)
+
+        let timer = DispatchWorkItem { run.stop(.timeout) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(max(1, request.timeout)), execute: timer)
+        run.begin()
+
+        var status: Int32 = 0
+        for step in ShellScript.steps(request.command) {
+            if run.reason != nil { break }
+            if step.join == .and && status != 0 { continue }
+            if step.join == .or && status == 0 { continue }
+            let homePath = home.path(percentEncoded: false)
+            let words = ShellScript.words(step.text, home: homePath, pwd: cwd.path(percentEncoded: false), status: status)
+            if let name = words.first?.text, words.first?.bare == true, Builtins.names.contains(name),
+               !ShellScript.hasPipe(step.text), let parsed = Builtins.redirections(words) {
+                let result = Builtins.run(parsed.args, cwd: cwd, home: home, last: status)
+                write(result.stdout, to: parsed.redirect.out, cwd: cwd, stdout: stdoutFile, stderr: stderrFile)
+                write(result.stderr, to: parsed.redirect.err, cwd: cwd, stdout: stdoutFile, stderr: stderrFile)
+                status = result.status
+                if let next = result.cwd { cwd = next }
+                if result.exit { break }
+                continue
+            }
+            // The working directory is process-global: set it again before each command.
+            FileManager.default.changeCurrentDirectoryPath(cwd.path(percentEncoded: false))
+            ios_setDirectoryURL(cwd)
+            setenv("PWD", cwd.path(percentEncoded: false), 1)
+            thread_stdin = stdinFile
+            thread_stdout = stdoutFile
+            thread_stderr = stderrFile
+            let pid = ios_fork()
+            var code = ios_system(step.text)
+            fflush(stdoutFile)
+            fflush(stderrFile)
+            ios_waitpid(pid)
+            if code == 0 { code = ios_getCommandStatus() }
+            status = code
+        }
+
+        run.end()
+        timer.cancel()
+        // Closing the write ends lets the readers see EOF once everything is drained.
+        fflush(stdoutFile)
+        fflush(stderrFile)
+        fclose(stdoutFile)
+        fclose(stderrFile)
+        fclose(stdinFile)
+        thread_stdin = nil
+        thread_stdout = nil
+        thread_stderr = nil
+        readers.wait()
+        FileManager.default.changeCurrentDirectoryPath(home.path(percentEncoded: false))
+
+        return run.output(status: status, elapsed: Self.milliseconds(since: start))
+    }
+
+    private func write(_ text: String, to target: BuiltinRedirect.Target, cwd: URL,
+                       stdout: UnsafeMutablePointer<FILE>, stderr: UnsafeMutablePointer<FILE>) {
+        guard !text.isEmpty else { return }
+        switch target {
+        case .stdout: fputs(text, stdout)
+        case .stderr: fputs(text, stderr)
+        case let .file(path, append):
+            let url = path.hasPrefix("/") ? URL(filePath: path) : cwd.appending(path: path)
+            guard let file = fopen(url.path(percentEncoded: false), append ? "a" : "w") else {
+                fputs("\(path): \(String(cString: strerror(errno)))\n", stderr)
+                return
+            }
+            fputs(text, file)
+            fclose(file)
+        }
+    }
+
+    private func failure(_ message: String, _ start: DispatchTime) -> ShellOutput {
+        ShellOutput(stdout: "", stderr: message, text: uiString("execution_error", message), code: nil,
+                    elapsed: Self.milliseconds(since: start))
+    }
+
+    static func milliseconds(since start: DispatchTime) -> Int64 {
+        Int64((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
+    }
 }
 
-enum ShellFailure: Error {
-    case notImplemented
+/// One command in flight: its output, why it was stopped, and the kill switch.
+final class ShellRun: @unchecked Sendable {
+    enum Stream { case stdout, stderr }
+    enum Reason { case cancelled, timeout, capped }
+
+    private let lock = NSLock()
+    private let limit: Int
+    private var stdout = Data()
+    private var stderr = Data()
+    private var merged = Data()
+    private var capped: String?
+    private var active = false
+    private var killer: DispatchSourceTimer?
+    private var _reason: Reason?
+
+    init(limit: Int) {
+        self.limit = limit
+    }
+
+    var reason: Reason? { lock.withLock { _reason } }
+
+    func begin() {
+        lock.withLock {
+            active = true
+            if _reason != nil { startKilling() }
+        }
+    }
+
+    func end() {
+        lock.withLock {
+            active = false
+            killer?.cancel()
+            killer = nil
+        }
+    }
+
+    /// Stop with `reason` unless already stopped. While a command runs, ios_kill() is
+    /// repeated every half second: a kill that lands between two commands of a list, or
+    /// before a pipeline has started, would otherwise be lost.
+    func stop(_ reason: Reason) {
+        lock.withLock {
+            guard _reason == nil else { return }
+            _reason = reason
+            if active { startKilling() }
+        }
+    }
+
+    private func startKilling() {
+        guard killer == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: .global())
+        timer.schedule(deadline: .now(), repeating: .milliseconds(500))
+        timer.setEventHandler { _ = ios_kill() }
+        timer.resume()
+        killer = timer
+    }
+
+    func append(_ data: Data, to stream: Stream) {
+        var overflow = false
+        lock.withLock {
+            guard capped == nil else { return }
+            if stream == .stdout { stdout.append(data) } else { stderr.append(data) }
+            merged.append(data)
+            // Characters, as on Android; bytes are a cheap lower bound to check first.
+            if merged.count > limit {
+                let text = String(decoding: merged, as: UTF8.self)
+                if text.count > limit {
+                    capped = String(text.prefix(limit))
+                    overflow = true
+                }
+            }
+        }
+        if overflow { stop(.capped) }
+    }
+
+    func output(status: Int32, elapsed: Int64) -> ShellOutput {
+        lock.withLock {
+            let out = String(decoding: stdout, as: UTF8.self)
+            let err = String(decoding: stderr, as: UTF8.self)
+            let text = String(decoding: merged, as: UTF8.self)
+            switch _reason {
+            case .timeout:
+                return ShellOutput(stdout: out, stderr: err, text: uiString("timed_out", text), code: nil, elapsed: elapsed)
+            case .capped:
+                return ShellOutput(stdout: out, stderr: err, text: uiString("output_capped", capped ?? text),
+                                   code: nil, elapsed: elapsed)
+            case .cancelled, .none:
+                return ShellOutput(stdout: out, stderr: err, text: text, code: status, elapsed: elapsed)
+            }
+        }
+    }
 }
