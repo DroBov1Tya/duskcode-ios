@@ -1,0 +1,94 @@
+import Foundation
+
+/// One completion call: everything `provider::complete` took, with no hidden state.
+public struct CompletionRequest: Sendable, Equatable {
+    /// Endpoint, model, stream, effort, limits, timeout, tool switch, shell (`termux`) and
+    /// command timeout. `prompt` is the full system text (prompt + project and chat notes).
+    public var settings: Settings
+    /// Bearer key; empty sends no Authorization header.
+    public var key: String
+    /// Messages to send, oldest first, the new user message last. Only `role` and `content`
+    /// leave the device.
+    public var history: [Message]
+    /// Percent of the window at which old tool rounds are dropped during the turn, 0 = never
+    /// (Rust: `Settings::trim_at`, set from the chat policy threshold).
+    public var trimAt: Int
+
+    public init(settings: Settings, key: String, history: [Message], trimAt: Int = Settings.defaultTrimAt) {
+        self.settings = settings
+        self.key = key
+        self.history = history
+        self.trimAt = trimAt
+    }
+}
+
+/// What a running completion reports (Rust: `app::Event` without `Ask` and `Done`).
+public enum CompletionEvent: Sendable, Equatable {
+    /// More answer text. Between tool rounds the provider itself sends "\n\n".
+    case delta(String)
+    /// The server refused the request and named its real context window.
+    case window(Int)
+    /// Token usage reported by the server for one round.
+    case meter(input: Int, output: Int)
+    /// Token cost of the tool rounds now kept in the working window, sent after old rounds
+    /// were dropped.
+    case toolWindow(Int)
+}
+
+/// The engine's side of a completion.
+public struct CompletionHandlers: Sendable {
+    /// Called in order, awaited before the provider goes on.
+    public var event: @Sendable (CompletionEvent) async -> Void
+    /// Run one terminal command and return what the model should read. Suspends until the
+    /// user or the command gate answers; throws when the turn is stopped. `command.root` and
+    /// `command.message` are left empty by the provider.
+    public var ask: @Sendable (Command) async throws -> String
+
+    public init(event: @escaping @Sendable (CompletionEvent) async -> Void,
+                ask: @escaping @Sendable (Command) async throws -> String) {
+        self.event = event
+        self.ask = ask
+    }
+
+    /// For calls that neither stream to the UI nor use tools (summaries).
+    public static let none = CompletionHandlers(event: { _ in }, ask: { _ in throw DuskError.unknownTool })
+}
+
+/// OpenAI-compatible Chat Completions client: native/src/provider/ (mod.rs, response.rs,
+/// behaviour pinned by tests.rs). On iOS: URLSession, https only, no redirects.
+public protocol ChatProvider: Sendable {
+    /// POST `{endpoint}/chat/completions` and return the whole answer.
+    ///
+    /// - Body as in `body()`: optional system message, history, `stream`, `tools` when
+    ///   `terminalTool`, `max_completion_tokens` when `outputLimit > 0`, `reasoning_effort`
+    ///   when `sendEffort`.
+    /// - Reads SSE or a plain JSON reply (`response::read`), reporting `.delta` and `.meter`.
+    /// - Tool loop as in `converse()`: validate the whole batch of `terminal` calls
+    ///   (`command_text`), repair missing or repeated call ids, ask for each command in
+    ///   order through `handlers.ask` with `step`/`position`/`batch` set and a process-unique
+    ///   `Command.id`, append the results and call again. `ToolWindow` drops the oldest
+    ///   rounds past `trimAt` and fails with `dusk.result_too_large` past the hard limit.
+    /// - Errors: `dusk.server_timeout`, `dusk.connection`, `dusk.window:<n>` (after
+    ///   `.window(n)`), `dusk.http:<status>` for 400/413/422, `dusk.status:<status>`,
+    ///   `dusk.empty_response`, `dusk.unknown_tool`, `dusk.missing_command`,
+    ///   `dusk.invalid_command` and the ones from response.rs.
+    /// - Cancelling the calling task stops the request.
+    func complete(_ request: CompletionRequest, handlers: CompletionHandlers) async throws -> String
+
+    /// GET `{endpoint}/models` with a 15 s timeout: ids trimmed, sorted and unique, each with
+    /// the first context window found (`model_entry`). Validates the endpoint first.
+    /// `dusk.catalog` when there is no `data` array, `dusk.empty_catalog` when it is empty.
+    func models(endpoint: String, key: String) async throws -> [ModelInfo]
+
+    /// The `tools` array of the request as compact JSON, for token estimates
+    /// (`provider::tools`). The description names the shell: the built-in iOS one or a-Shell.
+    func tools(termux: Bool) -> String
+}
+
+extension ChatProvider {
+    /// A tool-free, non-streaming call, as `dispatch` makes for `Summarize`. Build the
+    /// request with `ContextPlanner.summaryInput`.
+    public func summarize(_ request: CompletionRequest) async throws -> String {
+        try await complete(request, handlers: .none)
+    }
+}

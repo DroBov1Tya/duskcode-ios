@@ -1,0 +1,76 @@
+import Foundation
+
+/// Persistence: everything native/src/databases/ does (mod.rs, projects.rs, schema.sql,
+/// v3.sql). One SQLite file with tables `chats`, `messages`, `preferences`, `projects`,
+/// `actions`; schema versions 1...4 are applied in order through `PRAGMA user_version`, so
+/// the file format stays the one Android uses. A new file gets default settings and one
+/// empty chat, which is active. There is always at least one chat and an active chat.
+///
+/// Errors are `DuskError` with the codes named below; SQLite failures may be thrown as any
+/// error. The engine calls a store from its own actor only, one call at a time; the
+/// `Sendable` requirement exists so the store can be handed to the actor (an implementation
+/// may be a `final class … @unchecked Sendable` around one connection).
+public protocol ChatStore: AnyObject, Sendable {
+    // MARK: Preferences
+
+    /// The stored settings; missing JSON keys take their defaults.
+    func settings() throws -> Settings
+    /// Store settings as they are. Validation is the engine's job.
+    func configure(_ settings: Settings) throws
+    /// The active chat.
+    func active() throws -> Int64
+
+    // MARK: Chats
+
+    /// All chats, ordered by their newest message (chats without messages first), then id, descending.
+    func list() throws -> [Chat]
+    /// Make `id` the active chat. `dusk.missing_chat` when it does not exist.
+    func select(_ id: Int64) throws
+    /// Create an empty chat that inherits the active chat's project, make it active, return its id.
+    @discardableResult func newChat() throws -> Int64
+    /// Set a trimmed title. `dusk.empty_title` when it is blank.
+    func rename(_ id: Int64, title: String) throws
+    /// Delete the chat with its messages and actions. When it was the last chat a new empty
+    /// one is created; when it was active the newest remaining chat becomes active.
+    func delete(_ id: Int64) throws
+
+    // MARK: Messages
+
+    /// The transcript of a chat in order, each message with its recorded actions.
+    func history(_ chat: Int64) throws -> [Message]
+    /// Add a message. The first user message of an untitled chat also sets the chat title
+    /// to the first 48 characters of its first line (see `Database::append`).
+    func append(chat: Int64, role: String, content: String, detail: String, elapsed: Int64?) throws
+    /// Id of the newest message of the chat.
+    func lastMessage(_ chat: Int64) throws -> Int64
+    /// Pin or unpin. `dusk.stale` when the message is not in that chat.
+    func pin(chat: Int64, message: Int64, pinned: Bool) throws
+    /// Copy the chat up to and including message `through` (messages, their actions, project
+    /// and policy) into a new chat with `title`, make it active, return its id.
+    /// `dusk.stale` when the message is not in that chat.
+    @discardableResult func fork(chat: Int64, through: Int64, title: String) throws -> Int64
+    /// Store one tool step with the user message that started the turn.
+    func record(message: Int64, activity: ActivityStep) throws
+
+    // MARK: Projects and policy
+
+    /// All projects ordered by name, case-insensitively.
+    func projects() throws -> [Project]
+    /// The project a chat is attached to.
+    func projectID(chat: Int64) throws -> Int64?
+    /// Attach or detach (nil). `dusk.stale` when the chat or project does not exist.
+    func attach(chat: Int64, project: Int64?) throws
+    /// `project.id == 0`: create and attach to `chat` (`dusk.duplicate_project` when the same
+    /// shell and path exist). Otherwise update name and note of the project with that id,
+    /// path and shell (`dusk.stale` when none). `dusk.invalid_project` for a blank or
+    /// overlong name, an overlong note or a path with empty, "." or ".." components or
+    /// control characters; limits as in `save_project`.
+    func saveProject(chat: Int64, project: Project) throws
+    /// Delete a project. Its chats stay and lose the attachment.
+    func forgetProject(_ id: Int64) throws
+    /// The chat's context policy, `Policy.default` when none was stored.
+    func policy(chat: Int64) throws -> Policy
+    /// `dusk.invalid_limits` unless turns is -1...10000, threshold is 0 or 50...95 and the
+    /// note is at most 64000 bytes.
+    func setPolicy(chat: Int64, policy: Policy) throws
+}

@@ -1,0 +1,65 @@
+import Foundation
+
+/// An app-defined diagnostic. `code` is the same string the Rust core put in its errors
+/// ("dusk.busy", "dusk.window:8192", "dusk.status:401"); the part before the first ":" names
+/// the diagnostic and the rest are its arguments. The app translates codes in Diagnostics;
+/// text that does not start with "dusk." is shown as it is.
+public struct DuskError: Error, Sendable, Equatable, LocalizedError, CustomStringConvertible {
+    public let code: String
+
+    public init(_ code: String) { self.code = code }
+
+    public var description: String { code }
+    public var errorDescription: String? { code }
+
+    /// The diagnostic name without arguments.
+    public var name: String { code.split(separator: ":", maxSplits: 1).first.map(String.init) ?? code }
+}
+
+extension DuskError {
+    // config.rs
+    public static let invalidEffort = DuskError("dusk.invalid_effort")
+    public static let invalidZoom = DuskError("dusk.invalid_zoom")
+    public static let invalidTimeout = DuskError("dusk.invalid_timeout")
+    public static let invalidLimits = DuskError("dusk.invalid_limits")
+    public static let httpsRequired = DuskError("dusk.https_required")
+    public static let invalidURL = DuskError("dusk.invalid_url")
+    public static let modelRequired = DuskError("dusk.model_required")
+    // app.rs
+    public static let busy = DuskError("dusk.busy")
+    public static let emptyMessage = DuskError("dusk.empty_message")
+    public static let noProvider = DuskError("dusk.no_provider")
+    public static let contextFull = DuskError("dusk.context_full")
+    public static let interrupted = DuskError("dusk.interrupted")
+    public static let finished = DuskError("dusk.finished")
+    public static let stale = DuskError("dusk.stale")
+    public static let cancelled = DuskError("dusk.cancelled")
+    public static let unavailable = DuskError("dusk.unavailable")
+    public static let notOpen = DuskError("dusk.not_open")
+    public static let crash = DuskError("dusk.crash")
+    // context.rs
+    public static let shortHistory = DuskError("dusk.short_history")
+    // databases/
+    public static let emptyTitle = DuskError("dusk.empty_title")
+    public static let invalidProject = DuskError("dusk.invalid_project")
+    public static let duplicateProject = DuskError("dusk.duplicate_project")
+    // provider/
+    public static let serverTimeout = DuskError("dusk.server_timeout")
+    public static let connection = DuskError("dusk.connection")
+    public static let catalog = DuskError("dusk.catalog")
+    public static let emptyCatalog = DuskError("dusk.empty_catalog")
+    public static let emptyResponse = DuskError("dusk.empty_response")
+    public static let unknownTool = DuskError("dusk.unknown_tool")
+    public static let missingCommand = DuskError("dusk.missing_command")
+    public static let invalidCommand = DuskError("dusk.invalid_command")
+    public static let resultTooLarge = DuskError("dusk.result_too_large")
+    public static let stopped = DuskError("dusk.stopped")
+    public static let generation = DuskError("dusk.generation")
+    public static let streamFailed = DuskError("dusk.stream_failed")
+    public static let tooLarge = DuskError("dusk.too_large")
+    public static let missingChat = DuskError("dusk.missing_chat")
+
+    public static func window(_ tokens: Int) -> DuskError { DuskError("dusk.window:\(tokens)") }
+    public static func http(_ status: Int) -> DuskError { DuskError("dusk.http:\(status)") }
+    public static func status(_ status: Int) -> DuskError { DuskError("dusk.status:\(status)") }
+}
