@@ -310,7 +310,7 @@ private final class Recorder: Sendable {
 
 // MARK: - Conversation
 
-@Test func requestWaitsForReviewAndResumesWithToolResult() async throws {
+@Test func providerWaitsForReviewAndResumesWithToolResult() async throws {
     let server = try await FixtureServer { round, _ in
         if round == 0 {
             let call: [String: Any] = ["type": "function", "id": "abc",
