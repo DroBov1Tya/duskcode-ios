@@ -109,13 +109,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "If work stops when the screen locks, check battery restrictions for Duskcode and Termux. Long runs use more power."
+            "value" : "If work stops when the screen locks, allow Background App Refresh for Duskcode. iOS limits background time, and a-Shell commands need the app on screen. Long runs use more power."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Если при блокировке работа прерывается, проверьте ограничения батареи для Duskcode и Termux. Долгие задачи увеличивают расход заряда."
+            "value" : "Если при блокировке работа прерывается, разрешите Duskcode обновление контента в фоне. iOS ограничивает время фоновой работы, а командам a-Shell нужно, чтобы приложение было на экране. Долгие задачи увеличивают расход заряда."
           }
         }
       }
@@ -364,13 +364,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android · Duskcode permissions"
+            "value" : "iOS · Duskcode sandbox"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android · права Duskcode"
+            "value" : "iOS · песочница Duskcode"
           }
         }
       }
@@ -381,13 +381,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "The Android shell starts in files/workspace with Duskcode permissions."
+            "value" : "The built-in iOS shell runs inside Duskcode and starts in Documents/workspace. The folder is visible in the Files app."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Системная оболочка Android запускается с правами Duskcode в каталоге files/workspace."
+            "value" : "Встроенная оболочка iOS работает внутри Duskcode и запускается в каталоге Documents/workspace. Папка видна в приложении «Файлы»."
           }
         }
       }
@@ -2183,13 +2183,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Show me a Compose button"
+            "value" : "Show me a SwiftUI button"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Покажи кнопку на Compose"
+            "value" : "Покажи кнопку на SwiftUI"
           }
         }
       }
@@ -2398,6 +2398,23 @@
         }
       }
     },
+    "find_project" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Find project"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Найти проект"
+          }
+        }
+      }
+    },
     "fold_diff" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2496,6 +2513,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Генерация…"
+          }
+        }
+      }
+    },
+    "get_ashell" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Get a-Shell in the App Store"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открыть a-Shell в App Store"
           }
         }
       }
@@ -2642,13 +2676,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Android Keystore protects the key. The provider reconnects automatically on startup."
+            "value" : "The key is kept in the iOS Keychain on this device only. The provider reconnects automatically on startup."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ключ шифруется с помощью Android Keystore. При перезапуске провайдер включится автоматически."
+            "value" : "Ключ хранится в Связке ключей iOS только на этом устройстве. При перезапуске провайдер включится автоматически."
           }
         }
       }
@@ -3129,6 +3163,40 @@
         }
       }
     },
+    "open_ashell" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open a-Shell"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открыть a-Shell"
+          }
+        }
+      }
+    },
+    "open_shortcuts" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Shortcuts"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открыть «Команды»"
+          }
+        }
+      }
+    },
     "output_capped" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3254,13 +3322,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "This setting applies to all chats, models and providers in Android and Termux. It stays on after you restart the app."
+            "value" : "This setting applies to all chats, models and providers in iOS and a-Shell. It stays on after you restart the app."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Режим действует во всех чатах, для всех моделей и провайдеров, в Android и Termux. Он сохраняется после перезапуска."
+            "value" : "Режим действует во всех чатах, для всех моделей и провайдеров, в iOS и a-Shell. Он сохраняется после перезапуска."
           }
         }
       }
@@ -3424,13 +3492,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Use Termux"
+            "value" : "Use a-Shell"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Использовать Termux"
+            "value" : "Использовать a-Shell"
           }
         }
       }
@@ -4512,13 +4580,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Termux · Home directory"
+            "value" : "a-Shell · Home directory"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Termux · домашний каталог"
+            "value" : "a-Shell · домашний каталог"
           }
         }
       }
@@ -4529,13 +4597,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Termux was not found. Install and open it to set up the environment."
+            "value" : "a-Shell or Shortcuts was not found. Install a-Shell from the App Store and open it once to set up the environment."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Termux не найден. Установите и откройте его для настройки среды."
+            "value" : "a-Shell или «Команды» не найдены. Установите a-Shell из App Store и откройте его один раз для настройки среды."
           }
         }
       }
@@ -4546,13 +4614,13 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Requires bash and timeout. Set allow-external-apps=true in ~/.termux/termux.properties. This grants access to apps with RUN_COMMAND permission."
+            "value" : "a-Shell commands run through the Shortcuts app. Create a shortcut named “%1$@”: add the a-Shell action “Execute Command” with the Shortcut Input as its command, then return the result as JSON with the keys output and status. Each command briefly opens Shortcuts and comes back to Duskcode. Any app that can run this shortcut can run commands in a-Shell."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Нужны bash и timeout. В ~/.termux/termux.properties требуется allow-external-apps=true. Это открывает доступ приложениям с разрешением RUN_COMMAND."
+            "value" : "Команды a-Shell выполняются через приложение «Команды». Создайте команду с названием «%1$@»: добавьте действие a-Shell «Execute Command», передайте ему входные данные команды и верните результат в виде JSON с ключами output и status. При каждом запуске ненадолго открываются «Команды», затем вы возвращаетесь в Duskcode. Любое приложение, которое может запустить эту команду, сможет выполнять команды в a-Shell."
           }
         }
       }

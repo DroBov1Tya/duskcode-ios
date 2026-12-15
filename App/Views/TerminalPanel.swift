@@ -16,8 +16,13 @@ struct Output: View {
             .foregroundStyle(Dusk.ink)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(Dusk.panel, in: RoundedRectangle(cornerRadius: 10))
     }
 }
+
+/// Short name of a shell environment as the user sees it.
+func environmentName(_ termux: Bool) -> String { termux ? "a-Shell" : "iOS" }
 
 /// The terminal sheet: command input (`console.draft`), run / stop, "Check files and
 /// output", and the history of the last runs.
@@ -28,7 +33,111 @@ struct TerminalPanel: View {
     let settings: () -> Void
 
     var body: some View {
-        Placeholder("TerminalPanel")
+        @Bindable var console = console
+        let prefs = s.settings
+        VStack(alignment: .leading, spacing: 0) {
+            Text(s.shell ? "a-Shell · Shortcuts · ~" : "iOS · sh · Documents/workspace")
+                .font(Dusk.text(16))
+                .foregroundStyle(Dusk.mint)
+                .padding(.horizontal, 6)
+            if let project = s.project {
+                Text(project.path)
+                    .font(Dusk.text(16))
+                    .foregroundStyle(Dusk.amber)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 6)
+            }
+            Hint(uiString("shell_hint"))
+            SheetLink(uiString("check_files")) {
+                console.checkFiles(termux: s.shell, seconds: prefs.commandTimeout, root: s.root)
+            }
+            .disabled(console.busy)
+            if !console.history.isEmpty {
+                BoundedScroll(maxHeight: 280, bottom: true) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array(console.history.enumerated()), id: \.offset) { _, item in
+                            Text((item.termux ? "a-shell" : "ios") + " $ " + item.command)
+                                .font(Dusk.mono(15))
+                                .foregroundStyle(Dusk.amber)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Output(item.output)
+                            if let changes = item.report.changes { ChangesPanel(changes: changes) }
+                        }
+                    }
+                }
+                .padding(.bottom, 8)
+            }
+            if console.busy {
+                ProgressView()
+                    .progressViewStyle(.linear)
+                    .tint(Dusk.iris)
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 4)
+            }
+            SheetField(label: uiString("command"), value: $console.draft, multiline: true, code: true,
+                       placeholder: "pwd && ls -la")
+                .onChange(of: console.draft) { _, text in
+                    if text.count > 8192 { console.draft = String(text.prefix(8192)) }
+                }
+            HStack {
+                SheetLink(uiString("environment"), action: settings)
+                Spacer()
+                SheetButton(!console.busy ? uiString("execute") : s.shell ? uiString("stop_waiting") : uiString("stop")) {
+                    if console.runningTool {
+                        stopTool()
+                    } else if console.busy {
+                        console.cancel()
+                    } else {
+                        console.run(console.draft, termux: s.shell, seconds: prefs.commandTimeout, root: s.root)
+                        console.draft = ""
+                    }
+                }
+                .disabled(!console.busy && console.draft.isBlank)
+                .keyboardShortcut(.return, modifiers: .command)
+            }
+        }
+    }
+}
+
+/// The frame of the two command dialogs: a scrim and a card with a title, scrolling content
+/// and two buttons, like the Material alert on Android. Fills the space it is given, so
+/// present it over the workspace (an overlay or a clear full-screen cover).
+private struct DialogCard<Content: View>: View {
+    let title: String
+    let dismiss: (title: String, action: () -> Void)
+    let confirm: (title: String, enabled: Bool, action: () -> Void)
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.55).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 16) {
+                Text(title)
+                    .font(Dusk.text(22, .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                BoundedScroll(maxHeight: 520, flexible: true) {
+                    VStack(alignment: .leading, spacing: 4, content: content)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                HStack(spacing: 8) {
+                    Spacer()
+                    SheetLink(dismiss.title, action: dismiss.action)
+                        .keyboardShortcut(.cancelAction)
+                    SheetButton(confirm.title, action: confirm.action)
+                        .disabled(!confirm.enabled)
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(24)
+            .frame(maxWidth: 520)
+            .background(Dusk.raised, in: RoundedRectangle(cornerRadius: 28))
+            .padding(.horizontal, 20)
+            .padding(.vertical, 24)
+        }
+        .foregroundStyle(Dusk.ink)
+        .tint(Dusk.amber)
+        .accessibilityAddTraits(.isModal)
     }
 }
 
@@ -39,7 +148,33 @@ struct Approval: View {
     let vm: ChatViewModel
 
     var body: some View {
-        Placeholder("Approval")
+        let console = vm.console
+        let result = console.reviewed.flatMap { $0.id == cmd.id ? $0.execution : nil }
+        DialogCard(
+            title: uiString(result == nil ? "run_question" : "send_question"),
+            dismiss: (uiString("end_request"), { vm.execute(.stop) }),
+            confirm: (console.busy ? uiString("running") : uiString(result == nil ? "run" : "send"), !console.busy, {
+                if let result {
+                    vm.execute(.toolResult(ToolResult(id: cmd.id, output: result.output)))
+                } else {
+                    console.run(cmd.text, termux: cmd.termux, seconds: cmd.timeout, request: cmd)
+                }
+            })
+        ) {
+            Text(uiString(cmd.termux ? "termux_home" : "android_rights")).foregroundStyle(Dusk.amber)
+            if !cmd.root.isEmpty { Text(cmd.root).foregroundStyle(Dusk.mint) }
+            Text(cmd.server).foregroundStyle(Dusk.secondary)
+            Text(uiString("step_position", cmd.step, cmd.position, cmd.batch)).foregroundStyle(Dusk.muted)
+            Output(cmd.text).padding(.top, 12)
+            if let result {
+                Hint(uiString("review_output"))
+                Output(result.output)
+                if let changes = result.report.changes { ChangesPanel(changes: changes) }
+            } else {
+                Hint(uiString("review_command"))
+            }
+        }
+        .font(Dusk.text(15))
     }
 }
 
@@ -50,6 +185,16 @@ struct CommandCheckpoint: View {
     let vm: ChatViewModel
 
     var body: some View {
-        Placeholder("CommandCheckpoint")
+        DialogCard(
+            title: uiString("paused"),
+            dismiss: (uiString("stop"), { vm.execute(.stop) }),
+            confirm: (uiString("resume_turn"), true, { vm.resume(cmd) })
+        ) {
+            Text(uiString(reason.rawValue, cmd.step - 1))
+            Hint(uiString("step_position", cmd.step, cmd.position, cmd.batch))
+            Output(cmd.text)
+            Hint(uiString("resume_hint"))
+        }
+        .font(Dusk.text(15))
     }
 }
